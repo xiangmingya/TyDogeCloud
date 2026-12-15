@@ -4,7 +4,7 @@
  *
  * @package TyDogeCloud
  * @author 湘铭呀
- * @version 1.2.0
+ * @version 1.3.0
  * @since 1.3.0
  * @link https://github.com/xiangmingya/TyDogeCloud
  */
@@ -81,6 +81,15 @@ class TyDogeCloud_Plugin implements PluginInterface
             '每行一个域名，也可填 http(s)://域名；只转换这些域名和当前访问域名的图片。保存新域名时自动保留上一次域名。'));
         $form->addInput(new Form\Element\Text('imageRule', null, '', '多吉云图片处理规则',
             '留空显示原图；填 /syt 使用控制台同名样式，或 ?imageMogr2/thumbnail/1600x/format/webp。默认分隔符为 /；! 分隔符需多吉云客服配置。格式转换放进样式或 imageMogr2 规则中。'));
+        $form->addInput(new Form\Element\Radio('compressImages', ['0' => '关闭，上传原文件', '1' => '开启，浏览器压缩后上传'], '0',
+            '上传前压缩图片', '适用于文章和独立页面编辑器。JPEG 调整质量，PNG 保留透明；动图及其他格式跳过。只有体积变小时才使用压缩结果，不修改本机原文件。'));
+        foreach ([
+            ['compressMaxEdge', '2048', '压缩图片最长边（像素）', '允许 640–8192，默认 2048；按比例缩小，不放大小图。'],
+            ['compressQuality', '82', 'JPEG 压缩质量', '允许 40–100，默认 82；越低文件通常越小。PNG 不使用有损质量参数。'],
+            ['compressMinSize', '200', '开始压缩的文件大小（KB）', '允许 0–10240，默认 200；小于此大小直接上传。1 KB 按 1024 字节计算。'],
+        ] as [$name, $default, $label, $description]) {
+            $form->addInput(new Form\Element\Text($name, null, $default, $label, $description));
+        }
         echo '<p>升级后直接保存本页即可注册新功能并保留已有密钥，无需先禁用插件。使用样式前需在多吉云开启图片处理并创建规则；参数模式需在 CDN 关闭“忽略参数”。</p>';
     }
 
@@ -90,6 +99,8 @@ class TyDogeCloud_Plugin implements PluginInterface
 
     public static function editorFooter(): void
     {
+        $uploadCompression = self::compressionSettings(self::options()->toArray());
+        $compressionScript = rtrim(\Widget\Options::alloc()->pluginUrl, '/') . '/TyDogeCloud/compress.js?v=1.3.0';
         $deleteRemote = (string) self::options()->deleteRemote === '1';
         $deleteUrl = \Widget\Security::alloc()->getIndex('/action/contents-attachment-edit');
         $cloudAttachments = [];
@@ -111,6 +122,27 @@ class TyDogeCloud_Plugin implements PluginInterface
             }
         }
         require __DIR__ . '/admin.php';
+    }
+
+    private static function compressionSettings(array $settings): array
+    {
+        $enabled = (string) ($settings['compressImages'] ?? '0');
+        if (!in_array($enabled, ['0', '1'], true)) {
+            throw new \RuntimeException('上传前压缩图片的开关值无效');
+        }
+        $result = ['enabled' => $enabled === '1'];
+        foreach ([
+            ['compressMaxEdge', 'maxEdge', 2048, 640, 8192, '压缩图片最长边'],
+            ['compressQuality', 'quality', 82, 40, 100, 'JPEG 压缩质量'],
+            ['compressMinSize', 'minSize', 200, 0, 10240, '开始压缩的文件大小'],
+        ] as [$key, $name, $default, $min, $max, $label]) {
+            $value = trim((string) ($settings[$key] ?? $default));
+            if (!ctype_digit($value) || (int) $value < $min || (int) $value > $max) {
+                throw new \RuntimeException($label . '必须是 ' . $min . '–' . $max . ' 之间的整数');
+            }
+            $result[$name] = (int) $value;
+        }
+        return $result;
     }
 
     /** 原生钩子在数据库删除之前触发，先验证权限并完成云端删除。 */
@@ -152,6 +184,11 @@ class TyDogeCloud_Plugin implements PluginInterface
             $old = [];
         }
         try {
+            $compression = self::compressionSettings($settings);
+            $settings['compressImages'] = $compression['enabled'] ? '1' : '0';
+            $settings['compressMaxEdge'] = (string) $compression['maxEdge'];
+            $settings['compressQuality'] = (string) $compression['quality'];
+            $settings['compressMinSize'] = (string) $compression['minSize'];
             $domain = TyDogeCloud_Url::domain((string) ($settings['cdnDomain'] ?? 'https://img.xiangming.site'));
             $hosts = TyDogeCloud_Url::hosts((string) ($settings['legacyDomains'] ?? "yop.xiangming.site\nimg.xiangming.site"));
             if (!empty($old['cdnDomain']) && $old['cdnDomain'] !== $domain) {

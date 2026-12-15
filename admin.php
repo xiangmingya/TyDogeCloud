@@ -202,3 +202,7 @@ html:has(#tdg-delete-dialog[open]){overflow:hidden}
     });
 })();
 </script>
+<?php if (isset($uploadCompression, $compressionScript) && $uploadCompression['enabled']): ?>
+<script id="tdg-compression-config" type="application/json"><?php echo json_encode($uploadCompression, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?></script>
+<script src="<?php echo htmlspecialchars($compressionScript, ENT_QUOTES, 'UTF-8'); ?>" defer></script>
+<?php endif; ?>

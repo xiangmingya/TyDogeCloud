@@ -255,6 +255,34 @@ namespace {
         \TyDogeCloud_Plugin::configHandle($saved, false);
         dogeCheck(count(\Typecho\Plugin::export()['handles']['Widget_Archive:beforeRender']) === 1, 'Repeated settings save duplicated hooks');
         dogeCheck(isset(\Typecho\Plugin::export()['handles'][\Typecho\Common::nativeClassName(\Widget\Contents\Attachment\Edit::class) . ':delete']), 'Pre-delete hook was not registered');
+        // Compression settings round-trip through Typecho, with no credentials sent to the browser.
+        $compression = $settings->toArray();
+        $compression['compressImages'] = '1'; $compression['compressMaxEdge'] = '1600';
+        $compression['compressQuality'] = '75'; $compression['compressMinSize'] = '128';
+        \TyDogeCloud_Plugin::configHandle($compression, false);
+        $stored = $pdo->query("SELECT value FROM typecho_options WHERE name='plugin:TyDogeCloud'")->fetchColumn();
+        $compressionSaved = json_decode($stored, true);
+        dogeCheck($compressionSaved['compressImages'] === '1' && $compressionSaved['compressMaxEdge'] === '1600'
+            && $compressionSaved['compressQuality'] === '75' && $compressionSaved['compressMinSize'] === '128'
+            && $compressionSaved['secretKey'] === 'MY_SECRET_KEY', 'Compression settings or credentials were not preserved');
+        foreach (['compressImages' => 'yes', 'compressMaxEdge' => '9000', 'compressQuality' => '1', 'compressMinSize' => '-1'] as $key => $value) {
+            $invalid = $compression; $invalid[$key] = $value;
+            dogeThrows(fn() => \TyDogeCloud_Plugin::configHandle($invalid, false), 'Invalid compression setting accepted: ' . $key);
+            dogeCheck($pdo->query("SELECT value FROM typecho_options WHERE name='plugin:TyDogeCloud'")->fetchColumn() === $stored,
+                'Invalid compression settings changed saved configuration');
+        }
+        $compressionMethod = new \ReflectionMethod(\TyDogeCloud_Plugin::class, 'compressionSettings');
+        $uploadCompression = $compressionMethod->invoke(null, $compressionSaved);
+        dogeCheck($uploadCompression === ['enabled' => true, 'maxEdge' => 1600, 'quality' => 75, 'minSize' => 128], 'Browser compression settings mismatch');
+        $deleteUrl = '/delete'; $deleteRemote = true; $cloudAttachments = [];
+        $compressionScript = '/usr/plugins/TyDogeCloud/compress.js?v=1.3.0';
+        ob_start(); require $pluginDir . '/admin.php'; $adminHtml = ob_get_clean();
+        dogeCheck(str_contains($adminHtml, 'tdg-compression-config') && str_contains($adminHtml, 'compress.js?v=1.3.0'), 'Compression assets not rendered');
+        dogeCheck(!str_contains($adminHtml, 'MY_SECRET_KEY') && !str_contains($adminHtml, 'MY_ACCESS_KEY'), 'Credentials exposed in browser settings');
+        $uploadCompression['enabled'] = false;
+        ob_start(); require $pluginDir . '/admin.php'; $adminHtml = ob_get_clean();
+        dogeCheck(!str_contains($adminHtml, 'tdg-compression-config'), 'Disabled compression still loads assets');
+
         // Exercise the actual Typecho deleteByIds flow: no production DB or cloud calls.
         class TyDogeCloudDeleteCheck extends \Widget\Contents\Attachment\Edit {
             public bool $writable = true;
